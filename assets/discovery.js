@@ -22,13 +22,14 @@
   function read() { try { return clean(JSON.parse(localStorage.getItem(KEY))); } catch (e) { return clean(); } }
   var S = read();
 
+  function skipEl(k, v) { return k === 'el' ? undefined : v; }
   var savedEl = $('#saved'), savedT;
   function status(t) {
     savedEl.textContent = t; clearTimeout(savedT);
     savedT = setTimeout(function () { savedEl.textContent = 'Se guarda solo en este navegador'; }, 2500);
   }
   function persist() {
-    try { localStorage.setItem(KEY, JSON.stringify(S)); status('Guardado'); }
+    try { localStorage.setItem(KEY, JSON.stringify(S, skipEl)); status('Guardado'); }
     catch (e) { status('No se pudo guardar; use «Guardar archivo»'); }
   }
 
@@ -131,38 +132,62 @@
     persist(); render();
   });
 
-  /* pósits de actores en el mapa (lienzo 1) */
+  /* actores en el mapa (lienzo 1): clic en un círculo y se escribe el nombre */
+  var CX = 446.45, CY = 221.05, R = 104.55;
+  var measure = document.createElement('canvas').getContext('2d');
+  function sizeName(input) {
+    measure.font = '700 9px Carlito, Calibri, sans-serif';
+    input.style.width = Math.min(Math.max(measure.measureText(input.value || input.placeholder).width + 4, 30), 110) + 'px';
+  }
   function drawNotes() {
     if (page !== '1') return;
     $$('.note').forEach(function (n) { n.remove(); });
-    S.notes.forEach(function (n, i) {
+    S.notes.forEach(function (n) {
       var el = document.createElement('div');
       el.className = 'note'; el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
-      el.innerHTML = '<div class="bar"><button type="button" class="star" title="Marcar a quién investigar">★</button><button type="button" data-del title="Quitar">×</button></div><textarea aria-label="Actor" placeholder="actor"></textarea>';
-      var ta = $('textarea', el), star = $('.star', el), bar = $('.bar', el);
-      ta.value = n.t; star.setAttribute('aria-pressed', n.star);
-      ta.addEventListener('input', function () { n.t = ta.value; persist(); });
+      el.innerHTML = '<button type="button" class="star" title="Marcar a quién investigar">★</button><input aria-label="Nombre del actor" placeholder="actor" maxlength="60"><button type="button" class="del" title="Quitar">×</button>';
+      var input = $('input', el), star = $('.star', el);
+      input.value = n.t; sizeName(input); star.setAttribute('aria-pressed', n.star);
+      function remove() { var i = S.notes.indexOf(n); if (i >= 0) S.notes.splice(i, 1); el.remove(); persist(); }
+      input.addEventListener('input', function () { n.t = input.value; sizeName(input); persist(); });
+      input.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === 'Escape') input.blur(); });
+      el.addEventListener('focusout', function (e) { if (!el.contains(e.relatedTarget) && !n.t.trim()) remove(); });
       star.addEventListener('click', function () { n.star = !n.star; star.setAttribute('aria-pressed', n.star); persist(); });
-      $('[data-del]', el).addEventListener('click', function () { S.notes.splice(i, 1); persist(); drawNotes(); });
-      bar.addEventListener('pointerdown', function (e) {
-        if (e.target.tagName === 'BUTTON') return;
-        var z = stage.getBoundingClientRect().width / 960, sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y;
-        bar.setPointerCapture(e.pointerId);
-        bar.onpointermove = function (m) {
-          n.x = Math.min(Math.max(ox + (m.clientX - sx) / z, 0), 894);
-          n.y = Math.min(Math.max(oy + (m.clientY - sy) / z, 0), 505);
+      $('.del', el).addEventListener('click', remove);
+      el.addEventListener('pointerdown', function (e) {
+        if (e.target.tagName === 'BUTTON' || e.target === document.activeElement) return;
+        var z = stage.getBoundingClientRect().width / 960, sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y, moved = false;
+        function move(m) {
+          if (!moved && Math.abs(m.clientX - sx) + Math.abs(m.clientY - sy) < 4) return;
+          moved = true; m.preventDefault();
+          n.x = Math.min(Math.max(ox + (m.clientX - sx) / z, 0), 960 - el.offsetWidth);
+          n.y = Math.min(Math.max(oy + (m.clientY - sy) / z, 0), 540 - el.offsetHeight);
           el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
-        };
-        bar.onpointerup = function () { bar.onpointermove = null; persist(); };
+        }
+        function up() {
+          window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+          if (moved) { input.blur(); persist(); }
+        }
+        window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
       });
       stage.appendChild(el);
+      n.el = el;
     });
   }
+  function addNote(x, y) {
+    var n = { x: x, y: y, t: '', star: false };
+    S.notes.push(n); drawNotes(); $('input', n.el).focus();
+  }
   function on(id, fn) { var el = $(id); if (el) el.addEventListener('click', fn); }
+  on('#zone', function (e) {
+    var r = stage.getBoundingClientRect(), z = r.width / 960;
+    var x = (e.clientX - r.left) / z, y = (e.clientY - r.top) / z;
+    if (Math.hypot(x - CX, y - CY) > R) return;
+    addNote(x - 27, y - 7);
+  });
   on('#addnote', function () {
     var k = S.notes.length;
-    S.notes.push({ x: 346 + (k % 3) * 68, y: 122 + (Math.floor(k / 3) % 5) * 40, t: '', star: false });
-    persist(); drawNotes(); var all = $$('.note textarea'); all[all.length - 1].focus();
+    addNote(354 + (k % 3) * 62, 132 + (Math.floor(k / 3) % 8) * 17);
   });
 
   /* varios Gembas (lienzo 2) */
@@ -200,7 +225,7 @@
   on('#save', function () {
     var a = document.createElement('a');
     var name = (S.v['meta.producto'] || 'lienzos').trim().replace(/[^\wÀ-ÿ-]+/g, '_').slice(0, 40) || 'lienzos';
-    a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: KEY, datos: S }, null, 2)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: KEY, datos: S }, skipEl, 2)], { type: 'application/json' }));
     a.download = 'discovery-' + name + '.json';
     document.body.appendChild(a); a.click(); a.remove();
   });
